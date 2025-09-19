@@ -12,6 +12,7 @@ import (
 
 	toncontracts "github.com/zeta-chain/node/pkg/contracts/ton"
 	"github.com/zeta-chain/node/zetaclient/chains/base"
+	"github.com/zeta-chain/node/zetaclient/chains/ton/repo"
 	"github.com/zeta-chain/node/zetaclient/chains/ton/rpc"
 	"github.com/zeta-chain/node/zetaclient/metrics"
 )
@@ -21,6 +22,7 @@ type Observer struct {
 	*base.Observer
 
 	tonClient TONClient
+	tonRepo   *repo.TONRepo
 
 	gateway *toncontracts.Gateway
 
@@ -69,10 +71,10 @@ func New(baseObserver *base.Observer,
 		return nil, errors.New("base observer chain is not TON")
 	}
 	if tonClient == nil {
-		return nil, errors.New("ton client is nil")
+		return nil, errors.New("invalid TON client")
 	}
 	if gateway == nil {
-		return nil, errors.New("gateway is nil")
+		return nil, errors.New("invalid gateway")
 	}
 
 	outbounds, err := lru.New(outboundsCacheSize)
@@ -85,39 +87,41 @@ func New(baseObserver *base.Observer,
 	return &Observer{
 		Observer:  baseObserver,
 		tonClient: tonClient,
+		tonRepo:   repo.New(tonClient),
 		gateway:   gateway,
 		outbounds: outbounds,
 	}, nil
 }
 
-// PostGasPrice fetches on-chain gas config and reports it to Zetacore.
-func (ob *Observer) PostGasPrice(ctx context.Context) error {
-	cfg, err := rpc.FetchGasConfigRPC(ctx, ob.tonClient)
-	if err != nil {
-		return errors.Wrap(err, "failed to fetch gas config")
-	}
+// TODO
+func (ob *Observer) VoteGasPrice(ctx context.Context, gasPrice, blockNumber uint64) error {
+	chain := ob.Chain()
 
-	gasPrice, err := rpc.ParseGasPrice(cfg)
-	if err != nil {
-		return errors.Wrap(err, "failed to parse gas price")
-	}
-
-	info, err := ob.tonClient.GetMasterchainInfo(ctx)
-	if err != nil {
-		return errors.Wrap(err, "failed to get masterchain info")
-	}
-
-	blockNum := uint64(info.Last.Seqno)
-
-	// There's no concept of priority fee in TON
+	// There is no concept of priority fee in TON.
 	const priorityFee = 0
 
-	_, err = ob.ZetacoreClient().PostVoteGasPrice(ctx, ob.Chain(), gasPrice, priorityFee, blockNum)
+	_, err := ob.ZetacoreClient().PostVoteGasPrice(ctx, chain, gasPrice, priorityFee, blockNumber)
 	if err != nil {
-		return errors.Wrap(err, "failed to post gas price")
+		return errors.Wrap(err, "failed to post gas price") // TODO
 	}
 
-	ob.setLatestGasPrice(gasPrice)
+	return nil
+}
+
+// PostGasPrice fetches on-chain gas config and reports it to Zetacore.
+func (ob *Observer) PostGasPrice(ctx context.Context) error {
+	// Gets the latest gas price and block number.
+	gasPrice, blockNumber, err := ob.tonRepo.GetGasPrice(ctx)
+	if err != nil {
+		return err
+	}
+
+	err = ob.VoteGasPrice(ctx, gasPrice, blockNumber)
+	if err != nil {
+		return err
+	}
+
+	ob.setLatestGasPrice(gasPrice) // TODO: should this only happen after?
 
 	return nil
 }

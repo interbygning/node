@@ -89,7 +89,11 @@ func WrapMessageWithAuthz(msg sdk.Msg) (sdk.Msg, clientauthz.Signer, error) {
 }
 
 // PostOutboundTracker adds an outbound tracker
-func (c *Client) PostOutboundTracker(ctx context.Context, chainID int64, nonce uint64, txHash string) (string, error) {
+func (c *Client) PostOutboundTracker(ctx context.Context,
+	chainID int64,
+	nonce uint64,
+	txHash string,
+) (string, error) {
 	// returns err if not found
 	tracker, err := c.GetOutboundTracker(ctx, chainID, nonce)
 
