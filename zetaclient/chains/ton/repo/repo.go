@@ -2,19 +2,87 @@ package repo
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/tonkeeper/tongo/boc"
 	"github.com/tonkeeper/tongo/ton"
+	"github.com/zeta-chain/node/pkg/chains"
+	toncontracts "github.com/zeta-chain/node/pkg/contracts/ton"
+	"github.com/zeta-chain/node/x/crosschain/types"
+	"github.com/zeta-chain/node/zetaclient/chains/interfaces"
 	"github.com/zeta-chain/node/zetaclient/chains/ton/rpc"
 )
 
 type TONRepo struct {
-	tonClient TONClient
+	// TODO: make these private before opening the pull request
+	TSSSigner      interfaces.TSSSigner
+	ZetacoreClient interfaces.ZetacoreClient
+	TONClient      TONClient
+	Gateway        *toncontracts.Gateway
+
+	connectedChain chains.Chain
 }
 
-func New(tonClient TONClient) *TONRepo {
-	return &TONRepo{tonClient: tonClient}
+func New(zetacoreClient interfaces.ZetacoreClient,
+	tonClient TONClient,
+	gateway *toncontracts.Gateway,
+) *TONRepo {
+	return &TONRepo{
+		ZetacoreClient: zetacoreClient,
+		TONClient:      tonClient,
+		Gateway:        gateway,
+	}
+}
+
+// TODO: this function seems very wrong.
+// GetLastTransaction TODO.
+func (repo *TONRepo) GetLastTransaction(ctx context.Context) (string, error) {
+	const limit = 20
+	accountID := repo.Gateway.AccountID()
+	var zeroLT uint64
+	var zeroHash ton.Bits256
+
+	txs, err := repo.TONClient.GetTransactions(ctx, limit, accountID, zeroLT, zeroHash)
+	if err != nil {
+		return "", errors.Join(ErrGetTransactions, err)
+	}
+	if len(txs) == 0 {
+		return "", ErrNoTransactions
+	}
+
+	tx := txs[len(txs)-1]
+	hash := rpc.TransactionToHashString(tx)
+
+	return hash, nil
+}
+
+// GetTransactionsSince TODO.
+func (repo *TONRepo) GetTransactionsSince(ctx context.Context,
+	lastTx string,
+) ([]ton.Transaction, error) {
+	accountID := repo.Gateway.AccountID()
+
+	lastLT, lastHash, err := rpc.TransactionHashFromString(lastTx)
+	if err != nil {
+		return nil, errors.Join(ErrTransactionEncoding, err)
+	}
+
+	txs, err := repo.TONClient.GetTransactionsSince(ctx, accountID, lastLT, lastHash)
+	if err != nil {
+		return nil, errors.Join(ErrGetTransactionsSince, err)
+	}
+
+	return txs, nil
+}
+
+func (repo *TONRepo) GetInboundTrackers(ctx context.Context) ([]types.InboundTracker, error) {
+	chainID := repo.connectedChain.ChainId
+	trackers, err := repo.ZetacoreClient.GetInboundTrackersForChain(ctx, chainID)
+	if err != nil {
+		return nil, errors.Join(ErrGetInboundTrackers, err)
+	}
+	return trackers, nil
 }
 
 // ------------------------------------------------------------------------------------------------

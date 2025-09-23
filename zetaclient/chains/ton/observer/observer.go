@@ -21,14 +21,13 @@ import (
 type Observer struct {
 	*base.Observer
 
-	tonClient TONClient
-	tonRepo   *repo.TONRepo
-
-	gateway *toncontracts.Gateway
+	repo *repo.TONRepo
 
 	outbounds *lru.Cache
 
 	latestGasPrice atomic.Uint64
+
+	dryMode bool
 }
 
 const outboundsCacheSize = 1024
@@ -86,49 +85,15 @@ func New(baseObserver *base.Observer,
 
 	return &Observer{
 		Observer:  baseObserver,
-		tonClient: tonClient,
-		tonRepo:   repo.New(tonClient),
-		gateway:   gateway,
+		repo:      repo.New(baseObserver.ZetacoreClient(), tonClient, gateway),
 		outbounds: outbounds,
+		dryMode:   false,
 	}, nil
-}
-
-// TODO
-func (ob *Observer) VoteGasPrice(ctx context.Context, gasPrice, blockNumber uint64) error {
-	chain := ob.Chain()
-
-	// There is no concept of priority fee in TON.
-	const priorityFee = 0
-
-	_, err := ob.ZetacoreClient().PostVoteGasPrice(ctx, chain, gasPrice, priorityFee, blockNumber)
-	if err != nil {
-		return errors.Wrap(err, "failed to post gas price") // TODO
-	}
-
-	return nil
-}
-
-// PostGasPrice fetches on-chain gas config and reports it to Zetacore.
-func (ob *Observer) PostGasPrice(ctx context.Context) error {
-	// Gets the latest gas price and block number.
-	gasPrice, blockNumber, err := ob.tonRepo.GetGasPrice(ctx)
-	if err != nil {
-		return err
-	}
-
-	err = ob.VoteGasPrice(ctx, gasPrice, blockNumber)
-	if err != nil {
-		return err
-	}
-
-	ob.setLatestGasPrice(gasPrice) // TODO: should this only happen after?
-
-	return nil
 }
 
 // CheckRPCStatus checks TON RPC status and alerts if necessary.
 func (ob *Observer) CheckRPCStatus(ctx context.Context) error {
-	blockTime, err := ob.tonClient.HealthCheck(ctx)
+	blockTime, err := ob.repo.TONClient.HealthCheck(ctx)
 	if err != nil {
 		return errors.Wrap(err, "unable to check TON Client health")
 	}

@@ -4,18 +4,13 @@ import (
 	"context"
 	"errors"
 
+	"github.com/zeta-chain/node/pkg/chains"
 	"github.com/zeta-chain/node/zetaclient/chains/ton/rpc"
 )
 
-var (
-	ErrFetchGasPrice      = errors.New("failed to fetch gas price (TON)")
-	ErrParseGasPrice      = errors.New("failed to parse gas price (TON)")
-	ErrGetMasterchainInfo = errors.New("failed to get masterchain info (TON)")
-)
-
-// GetGasPrice returns the most recent gas price and the latest block number.
+// GetGasPrice returns the most recent gas price and the number of the last block.
 func (repo *TONRepo) GetGasPrice(ctx context.Context) (uint64, uint64, error) {
-	rawGasPrice, err := rpc.FetchGasConfigRPC(ctx, repo.tonClient)
+	rawGasPrice, err := rpc.FetchGasConfigRPC(ctx, repo.TONClient)
 	if err != nil {
 		return 0, 0, errors.Join(ErrFetchGasPrice, err)
 	}
@@ -25,11 +20,28 @@ func (repo *TONRepo) GetGasPrice(ctx context.Context) (uint64, uint64, error) {
 		return 0, 0, errors.Join(ErrParseGasPrice, err)
 	}
 
-	info, err := repo.tonClient.GetMasterchainInfo(ctx)
+	info, err := repo.TONClient.GetMasterchainInfo(ctx)
 	if err != nil {
 		return gasPrice, 0, errors.Join(ErrGetMasterchainInfo, err)
 	}
 	lastBlockNumber := uint64(info.Last.Seqno)
 
 	return gasPrice, lastBlockNumber, nil
+}
+
+// TODO
+func (repo *TONRepo) VoteGasPrice(ctx context.Context,
+	chain chains.Chain,
+	gasPrice uint64,
+	blockNumber uint64,
+) error {
+	// There is no concept of priority fee in TON.
+	const priorityFee = 0
+
+	_, err := repo.ZetacoreClient.PostVoteGasPrice(ctx, chain, gasPrice, priorityFee, blockNumber)
+	if err != nil {
+		return errors.Join(ErrPostVoteGasPrice, err)
+	}
+
+	return nil
 }

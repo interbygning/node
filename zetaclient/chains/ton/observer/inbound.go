@@ -16,356 +16,269 @@ import (
 	"github.com/zeta-chain/node/zetaclient/chains/ton/rpc"
 	"github.com/zeta-chain/node/zetaclient/compliance"
 	zetaclientconfig "github.com/zeta-chain/node/zetaclient/config"
+	"github.com/zeta-chain/node/zetaclient/logs"
 	"github.com/zeta-chain/node/zetaclient/zetacore"
 )
 
+// ------------------------------------------------------------------------------------------------
+// ObserveTransactions
+// ------------------------------------------------------------------------------------------------
+
 const paginationLimit = 100
 
-// ObserveInbound observes Gateway's account for new transactions [INBOUND AND OUTBOUND]
+// ObserveTransactions monitors the Gateway's account for new transactions (inbound and outbound).
 //
-// Due to TON's architecture we have to scan for all net-new transactions.
-// The main purpose is to observe inbounds from TON.
-// Note that we might also have *outbounds* here (if a signer broadcasts a tx, it will be observed here).
-//
-// The name `ObserveInbound` is used for consistency with other chains.
-func (ob *Observer) ObserveInbound(ctx context.Context) error {
-	lt, hashBits, err := ob.ensureLastScannedTx(ctx)
-	if err != nil {
-		return errors.Wrap(err, "unable to get last scanned tx")
+// Because of TON's architecture, this function has to scan for all net-new transactions.
+// So, although its main main purpose is to observe inbounds, it might also observe outbounds.
+// (If a signer broadcasts a transaction, it will be observed here).
+func (ob *Observer) ObserveTransactions(ctx context.Context) error {
+	logger := ob.Logger().Inbound
+
+	// Get the last scanned transaction.
+	lastScannedTx := ob.LastTxScanned()
+	if lastScannedTx == "" {
+		lastTransaction, err := ob.repo.GetLastTransaction(ctx)
+		if err != nil {
+			return err
+		}
+		lastScannedTx = lastTransaction
+		ob.WithLastTxScanned(lastScannedTx)
 	}
 
-	txs, err := ob.tonClient.GetTransactionsSince(ctx, ob.gateway.AccountID(), lt, hashBits)
+	// Get new transactions since the last scanned transaction.
+	txs, err := ob.repo.GetTransactionsSince(ctx, lastScannedTx)
 	if err != nil {
-		return errors.Wrap(err, "unable to get transactions")
+		return err
 	}
 
-	switch {
-	case len(txs) == 0:
-		// noop
-		return nil
-	case len(txs) > paginationLimit:
-		ob.Logger().Inbound.Info().
-			Int("tx_count", len(txs)).
-			Int("pagination_limit", paginationLimit).
-			Msg("observe gateway: number of transactions exceeds pagination limit; taking only some")
+	if len(txs) == 0 {
+		return nil // no-op
+	}
+
+	logger.Info().Int("transactions", len(txs)).Msg("observed some transactions")
+
+	if numberOfTransactions := len(txs); numberOfTransactions > paginationLimit {
+		logger.Info().
+			Int("transactions", numberOfTransactions).
+			Int("limit", paginationLimit).
+			Msg("number of observed transactions exceeds pagination limit; processing only some")
 		txs = txs[:paginationLimit]
-	default:
-		ob.Logger().Inbound.Info().
-			Int("tx_count", len(txs)).
-			Msg("observe gateway: got transactions")
 	}
 
-	for i := range txs {
-		var skip bool
-
-		tx, err := ob.gateway.ParseTransaction(txs[i])
-		switch {
-		case errors.Is(err, toncontracts.ErrParse) || errors.Is(err, toncontracts.ErrUnknownOp):
-			skip = true
-		case err != nil:
-			// should not happen
-			return errors.Wrap(err, "unexpected error")
-		case tx.ExitCode != 0:
-			skip = true
-			ob.Logger().Inbound.Warn().
-				Fields(txLogFields(tx)).
-				Msg("observe gateway: observed a failed tx")
+	for _, rawTx := range txs {
+		// Parse the transaction.
+		tx, skip, err := ob.parseTransaction(rawTx)
+		if err != nil {
+			if skip {
+				logger.Warn().
+					Err(err).
+					Any("raw_tx", rawTx).
+					Msg("skipping transaction; failed to parse it")
+				continue
+			} else {
+				return err
+			}
 		}
 
-		if skip {
-			tx = &toncontracts.Transaction{Transaction: txs[i]}
-			txHash := rpc.TransactionToHashString(tx.Transaction)
-			ob.Logger().Inbound.Warn().
-				Str("transaction_hash", txHash).
-				Msg("observe gateway: skipping tx")
-			ob.setLastScannedTx(tx)
+		txLogger := logger.With().Fields(txLogFields(tx)).Logger()
+
+		// Skip the transaction if it is a failed transaction.
+		if tx.ExitCode != 0 {
+			txLogger.Warn().Msg("skipping failed transaction")
+			ob.saveLastScannedTx(tx)
 			continue
 		}
 
-		// Should not happen
-		//goland:noinspection GoDfaConstantCondition
-		if tx == nil {
-			return errors.New("tx is nil")
-		}
-
-		// As we might have outbounds here, let's ensure outbound tracker.
-		// TON signer broadcasts ExtInMsgInfo with `src=null, dest=gateway`, so it will be observed here
-		if tx.IsOutbound() {
-			if err = ob.addOutboundTracker(ctx, tx); err != nil {
-				ob.Logger().Inbound.Error().
-					Err(err).
-					Fields(txLogFields(tx)).
-					Msg("observe gateway: unable to add outbound tracker")
-
+		switch {
+		// Process outbound transaction.
+		case tx.IsOutbound():
+			err := ob.addOutboundTracker(ctx, tx)
+			if err != nil {
+				txLogger.Error().Err(err).Msg("unable to add outbound tracker")
 				return errors.Wrap(err, "unable to add outbound tracker")
 			}
-
-			ob.setLastScannedTx(tx)
-			continue
+		// Process inbound transaction.
+		case tx.IsInbound():
+			err := ob.voteInbound(ctx, tx)
+			if err != nil {
+				txLogger.Error().Err(err).Msg("failed to vote for inbound transaction")
+				txHash := tx.Hash().Hex()
+				return errors.Wrapf(err, "failed to vote for inbound transaction: %s", txHash)
+			}
+		default:
+			panic("unreachable code")
 		}
 
-		// Ok, let's process a new inbound tx
-		if err := ob.voteInbound(ctx, tx); err != nil {
-			ob.Logger().Inbound.Error().
-				Err(err).
-				Fields(txLogFields(tx)).
-				Msg("observe gateway: unable to vote for inbound tx")
-
-			return errors.Wrapf(err, "unable to vote for inbound tx %s", tx.Hash().Hex())
-		}
-
-		ob.setLastScannedTx(tx)
+		// Updates the cursor to the last scanned transaction.
+		ob.saveLastScannedTx(tx)
 	}
 
 	return nil
 }
 
-// ProcessInboundTrackers handles adhoc trackers that were somehow missed by
-func (ob *Observer) ProcessInboundTrackers(ctx context.Context) error {
-	trackers, err := ob.ZetacoreClient().GetInboundTrackersForChain(ctx, ob.Chain().ChainId)
+// addOutboundTracker posts an outbound tracker to Zetacore.
+//
+// In most cases this function does nothing, since signers usually post trackers first.
+func (ob *Observer) addOutboundTracker(ctx context.Context, tx *toncontracts.Transaction) error {
+	auth, err := tx.OutboundAuth()
 	if err != nil {
-		return errors.Wrap(err, "unable to get inbound trackers")
+		return err
 	}
 
-	// noop
-	if len(trackers) == 0 {
+	outboundSignerAddress := auth.Signer
+	tssSignerAddress := ob.repo.TSSSignerAddress()
+
+	if outboundSignerAddress != tssSignerAddress {
+		ob.Logger().Inbound.Warn().
+			Fields(txLogFields(tx)).
+			Stringer("tss_signer", tssSignerAddress).
+			Stringer("outbound_signer", outboundSignerAddress).
+			Msg("signer is not TSS; not adding outbound tracker")
 		return nil
 	}
 
-	gatewayAccountID := ob.gateway.AccountID()
+	chainID := ob.Chain().ChainId
+	nonce := uint64(auth.Seqno)
+	return ob.repo.PostOutboundTracker(ctx, chainID, nonce, tx.Transaction)
+}
 
-	// a single error should not block other trackers
+// ------------------------------------------------------------------------------------------------
+// ProcessInboundTrackers
+// ------------------------------------------------------------------------------------------------
+
+// ProcessInboundTrackers processes the available inbound trackers (missed transactions).
+func (ob *Observer) ProcessInboundTrackers(ctx context.Context) error {
+	trackers, err := ob.repo.GetInboundTrackers(ctx)
+	if err != nil {
+		return err
+	}
+
 	for _, tracker := range trackers {
-		txHash := tracker.TxHash
-
-		lt, hash, err := rpc.TransactionHashFromString(txHash)
-		if err != nil {
-			ob.logSkippedTracker(txHash, "unable_to_parse_hash", err)
-			continue
-		}
-
-		raw, err := ob.tonClient.GetTransaction(ctx, gatewayAccountID, lt, hash)
-		if err != nil {
-			ob.logSkippedTracker(txHash, "unable_to_get_tx", err)
-			continue
-		}
-
-		tx, err := ob.gateway.ParseTransaction(raw)
-
-		switch {
-		case errors.Is(err, toncontracts.ErrParse) || errors.Is(err, toncontracts.ErrUnknownOp):
-			ob.logSkippedTracker(txHash, "unrelated_tx", err)
-			continue
-		case err != nil:
-			// should not happen
-			ob.logSkippedTracker(txHash, "unexpected_error", err)
-			continue
-		case tx.ExitCode != 0:
-			ob.logSkippedTracker(txHash, "failed_tx", nil)
-			continue
-		case tx.IsOutbound():
-			ob.logSkippedTracker(txHash, "outbound_tx", nil)
-			continue
-		}
-
-		if err := ob.voteInbound(ctx, tx); err != nil {
-			ob.logSkippedTracker(txHash, "vote_failed", err)
-			continue
-		}
+		ob.processInboundTracker(ctx, tracker)
 	}
 
 	return nil
 }
 
-// inboundData represents extract data from a TON inbound deposit
-type inboundData struct {
-	tx *toncontracts.Transaction
+// processInboundTracker processes a single inbound tracker.
+//
+// If any errors occur while processing the tracker, this function logs the error and returns
+// prematurely, effectively skipping the (problematic) inbound tracker.
+func (ob *Observer) processInboundTracker(ctx context.Context, tracker types.InboundTracker) {
+	txHash := tracker.TxHash
 
-	sender   ton.AccountID
-	receiver eth.Address
+	logger := ob.Logger().Inbound.With().Str(logs.FieldTx, txHash).Logger()
+	logSkipped := func(err error, reason string) {
+		logger.Warn().Err(err).Str("reason", reason).Msg("skipping inbound tracker")
+	}
 
-	coinType       coin.CoinType
-	amount         math.Uint
-	message        []byte
-	isContractCall bool
+	lt, hash, err := rpc.TransactionHashFromString(txHash)
+	if err != nil {
+		logSkipped(err, "unable to parse hash")
+		return
+	}
+
+	gatewayAccountID := ob.repo.Gateway.AccountID()
+	rawTx, err := ob.repo.TONClient.GetTransaction(ctx, gatewayAccountID, lt, hash)
+	if err != nil {
+		logSkipped(err, "unable to get transaction")
+		return
+	}
+
+	tx, unrelated, err := ob.parseTransaction(rawTx)
+	if err != nil {
+		if unrelated {
+			logSkipped(err, "unrelated transaction")
+		} else {
+			logSkipped(err, "unexpected error")
+		}
+		return
+	}
+
+	if tx.ExitCode != 0 {
+		logSkipped(nil, "failed transaction")
+		return
+	}
+
+	if tx.IsOutbound() {
+		logSkipped(nil, "outbound transaction")
+		return
+	}
+
+	err = ob.voteInbound(ctx, tx)
+	if err != nil {
+		logSkipped(err, "vote failed")
+		return
+	}
+
+	logger.Info().Msg("processed inbound tracker")
 }
 
-// Sends PostVoteInbound to zetacore
+// ------------------------------------------------------------------------------------------------
+// Misc.
+// ------------------------------------------------------------------------------------------------
+
+// parseTransaction parses a ton.Transaction into a *toncontracts.Transaction.
+//
+// It also returns a boolean indicating whether or not the returned error is
+// toncontracts.ErrParse or toncontracts.ErrUnknownOp.
+func (ob *Observer) parseTransaction(raw ton.Transaction) (*toncontracts.Transaction, bool, error) {
+	tx, err := ob.repo.Gateway.ParseTransaction(raw)
+	if err != nil {
+		if errors.Is(err, toncontracts.ErrParse) || errors.Is(err, toncontracts.ErrUnknownOp) {
+			return nil, true, err
+		} else {
+			return nil, false, errors.Wrap(err, "unexpected error") // should not happen
+		}
+	}
+
+	if tx == nil {
+		return nil, false, errors.New("unexpected nil value") // should not happen
+	}
+
+	return tx, false, nil
+}
+
+// voteInbound sends a VoteInbound message to Zetacore.
 func (ob *Observer) voteInbound(ctx context.Context, tx *toncontracts.Transaction) error {
-	// noop
-	if tx.Operation == toncontracts.OpDonate {
-		ob.Logger().Inbound.Info().
-			Fields(txLogFields(tx)).
-			Msg("thank you rich folk for your donation")
+	logger := ob.Logger().Inbound.With().Fields(txLogFields(tx)).Logger()
+
+	if tx.Operation == toncontracts.OpDonate { // no-op
+		logger.Info().Msg("thank you rich folk for your donation")
 		return nil
 	}
 
-	inbound, err := extractInboundData(tx)
-	switch {
-	case err != nil:
-		return errors.Wrap(err, "unable to extract inbound data")
-	case ob.inboundComplianceCheck(inbound):
-		// do nothing
+	inbound, err := ob.newInbound(tx)
+	if err != nil {
+		return errors.Wrap(err, "unable to create the inbound")
+	}
+
+	if !inbound.isCompliant() {
+		compliance.PrintComplianceLog(
+			ob.Logger().Inbound,
+			ob.Logger().Compliance,
+			false,
+			inbound.senderChain,
+			rpc.TransactionHashToString(inbound.tx.Lt, ton.Bits256(inbound.tx.Hash())),
+			inbound.sender.ToRaw(),
+			inbound.receiver.Hex(),
+			&inbound.coinType,
+		)
 		return nil
 	}
 
-	const (
-		seqno         = 0  // ton doesn't use sequential block numbers
-		eventIndex    = 0  // not applicable for TON
-		asset         = "" // empty for gas coin
-		gasLimit      = zetacore.PostVoteInboundCallOptionsGasLimit
-		retryGasLimit = zetacore.PostVoteInboundExecutionGasLimit
-	)
-
-	var (
-		operatorAddress = ob.ZetacoreClient().GetKeys().GetOperatorAddress()
-		inboundHash     = rpc.TransactionToHashString(inbound.tx.Transaction)
-		sender          = inbound.sender.ToRaw()
-		receiver        = inbound.receiver.Hex()
-	)
-
-	msg := types.NewMsgVoteInbound(
-		operatorAddress.String(),
-		sender,
-		ob.Chain().ChainId,
-		sender,
-		receiver,
-		ob.ZetacoreClient().Chain().ChainId,
-		inbound.amount,
-		hex.EncodeToString(inbound.message),
-		inboundHash,
-		seqno,
-		gasLimit,
-		inbound.coinType,
-		asset,
-		eventIndex,
-		types.ProtocolContractVersion_V2,
-		false, // not used
-		types.InboundStatus_SUCCESS,
-		types.ConfirmationMode_SAFE,
-		types.WithCrossChainCall(inbound.isContractCall),
-	)
-
+	msg := inbound.intoVoteMessage()
+	const retryGasLimit = zetacore.PostVoteInboundExecutionGasLimit
 	_, err = ob.PostVoteInbound(ctx, msg, retryGasLimit)
 	if err != nil {
-		return errors.Wrap(err, "unable to vote for inbound tx")
+		return errors.Wrap(err, "unable to vote for the inbound")
 	}
 
 	return nil
 }
 
-// extractInboundData parses Gateway tx into deposit (TON sender, amount, memo)
-func extractInboundData(tx *toncontracts.Transaction) (inboundData, error) {
-	in := inboundData{
-		tx:             tx,
-		sender:         ton.AccountID{},
-		receiver:       eth.Address{},
-		amount:         math.Uint{},
-		coinType:       coin.CoinType_Gas,
-		message:        []byte{},
-		isContractCall: false,
-	}
-
-	switch tx.Operation {
-	case toncontracts.OpDeposit:
-		d, err := tx.Deposit()
-		if err != nil {
-			return inboundData{}, err
-		}
-
-		in.sender = d.Sender
-		in.receiver = d.Recipient
-		in.amount = d.Amount
-
-		return in, nil
-	case toncontracts.OpDepositAndCall:
-		d, err := tx.DepositAndCall()
-		if err != nil {
-			return inboundData{}, err
-		}
-
-		in.sender = d.Sender
-		in.receiver = d.Recipient
-		in.amount = d.Amount
-		in.message = d.CallData
-		in.isContractCall = true
-
-		return in, nil
-	case toncontracts.OpCall:
-		c, err := tx.Call()
-		if err != nil {
-			return inboundData{}, err
-		}
-
-		in.sender = c.Sender
-		in.receiver = c.Recipient
-		in.coinType = coin.CoinType_NoAssetCall
-		in.amount = math.NewUint(0)
-		in.message = c.CallData
-		in.isContractCall = true
-
-		return in, nil
-
-	default:
-		return inboundData{}, fmt.Errorf("unknown operation %d", tx.Operation)
-	}
-}
-
-func (ob *Observer) inboundComplianceCheck(inbound inboundData) (restricted bool) {
-	var addresses = []string{
-		inbound.receiver.Hex(),
-		inbound.sender.ToRaw(),
-		inbound.sender.ToHuman(false, false),
-		inbound.sender.ToHuman(true, false),
-	}
-
-	if !zetaclientconfig.ContainRestrictedAddress(addresses...) {
-		return false
-	}
-
-	txHash := rpc.TransactionHashToString(inbound.tx.Lt, ton.Bits256(inbound.tx.Hash()))
-
-	compliance.PrintComplianceLog(
-		ob.Logger().Inbound,
-		ob.Logger().Compliance,
-		false,
-		ob.Chain().ChainId,
-		txHash,
-		inbound.sender.ToRaw(),
-		inbound.receiver.Hex(),
-		&inbound.coinType,
-	)
-
-	return true
-}
-
-// ensureLastScannedTx or query the latest tx from RPC
-func (ob *Observer) ensureLastScannedTx(ctx context.Context) (uint64, ton.Bits256, error) {
-	// always expect init state.
-	if txHash := ob.LastTxScanned(); txHash != "" {
-		return rpc.TransactionHashFromString(txHash)
-	}
-
-	// get last txs from RPC and pick the oldest one
-	const limit = 20
-
-	txs, err := ob.tonClient.GetTransactions(ctx, limit, ob.gateway.AccountID(), 0, ton.Bits256{})
-	switch {
-	case err != nil:
-		return 0, ton.Bits256{}, errors.Wrap(err, "unable to get last scanned tx")
-	case len(txs) == 0:
-		return 0, ton.Bits256{}, errors.New("no transactions found")
-	}
-
-	tx := txs[len(txs)-1]
-
-	// note this data is not persisted to DB unless real inbound is processed
-	ob.WithLastTxScanned(rpc.TransactionToHashString(tx))
-
-	return tx.Lt, ton.Bits256(tx.Hash()), nil
-}
-
-func (ob *Observer) setLastScannedTx(tx *toncontracts.Transaction) {
+// TODO
+func (ob *Observer) saveLastScannedTx(tx *toncontracts.Transaction) {
 	logger := ob.Logger().Inbound.With().Fields(txLogFields(tx)).Logger()
 
 	txHash := rpc.TransactionToHashString(tx.Transaction)
@@ -380,30 +293,129 @@ func (ob *Observer) setLastScannedTx(tx *toncontracts.Transaction) {
 	logger.Info().Msg("call to WriteLastTxScannedToDB was successful")
 }
 
-func (ob *Observer) logSkippedTracker(hash string, reason string, err error) {
-	ob.Logger().Inbound.Warn().
-		Err(err).
-		Str("transaction_hash", hash).
-		Str("skip_reason", reason).
-		Msg("skipping tracker")
-}
-
+// TODO
 func txLogFields(tx *toncontracts.Transaction) map[string]any {
 	return map[string]any{
-		"transaction_hash":           rpc.TransactionToHashString(tx.Transaction),
-		"transaction_ton_is_inbound": tx.IsInbound(),
-		"transaction_ton_op_code":    tx.Operation,
-		"transaction_ton_exit_code":  tx.ExitCode,
+		logs.FieldTx:    rpc.TransactionToHashString(tx.Transaction),
+		"tx_is_inbound": tx.IsInbound(),
+		"tx_op_code":    tx.Operation,
+		"tx_exit_code":  tx.ExitCode,
 	}
 }
 
-//nolint:unused // used for in tests
-func castBlockID(id ton.BlockIDExt) rpc.BlockIDExt {
-	return rpc.BlockIDExt{
-		Workchain: int(id.Workchain),
-		Seqno:     id.Seqno,
-		Shard:     fmt.Sprintf("%d", id.Shard),
-		RootHash:  id.RootHash.Base64(),
-		FileHash:  id.FileHash.Base64(),
+// ------------------------------------------------------------------------------------------------
+// Inbound data structure
+// ------------------------------------------------------------------------------------------------
+
+// Inbound represents a TON inbound deposit.
+type Inbound struct {
+	tx *toncontracts.Transaction
+
+	sender        ton.AccountID
+	senderChain   int64
+	receiver      eth.Address
+	receiverChain int64
+
+	coinType       coin.CoinType
+	amount         math.Uint
+	message        []byte
+	isContractCall bool
+
+	operatorAddress string
+}
+
+// newInbound creates an Inbound from a *toncontracts.Transaction.
+func (ob *Observer) newInbound(tx *toncontracts.Transaction) (*Inbound, error) {
+	inbound := &Inbound{
+		tx:              tx,
+		senderChain:     ob.Chain().ChainId,
+		receiverChain:   ob.ZetacoreClient().Chain().ChainId,
+		operatorAddress: ob.ZetacoreClient().GetKeys().GetOperatorAddress().String(),
 	}
+
+	switch tx.Operation {
+	case toncontracts.OpDeposit:
+		data, err := tx.Deposit()
+		if err != nil {
+			return nil, err
+		}
+		inbound.sender = data.Sender
+		inbound.receiver = data.Recipient
+		inbound.coinType = coin.CoinType_Gas
+		inbound.amount = data.Amount
+		inbound.message = []byte{}
+		inbound.isContractCall = false
+	case toncontracts.OpDepositAndCall:
+		data, err := tx.DepositAndCall()
+		if err != nil {
+			return nil, err
+		}
+		inbound.sender = data.Sender
+		inbound.receiver = data.Recipient
+		inbound.coinType = coin.CoinType_Gas
+		inbound.amount = data.Amount
+		inbound.message = data.CallData
+		inbound.isContractCall = true
+	case toncontracts.OpCall:
+		data, err := tx.Call()
+		if err != nil {
+			return nil, err
+		}
+		inbound.sender = data.Sender
+		inbound.receiver = data.Recipient
+		inbound.coinType = coin.CoinType_NoAssetCall
+		inbound.amount = math.NewUint(0)
+		inbound.message = data.CallData
+		inbound.isContractCall = true
+	default:
+		return nil, fmt.Errorf("unknown operation %d", tx.Operation)
+	}
+
+	return inbound, nil
+}
+
+func (inbound *Inbound) isCompliant() bool {
+	return !zetaclientconfig.ContainRestrictedAddress(
+		inbound.receiver.Hex(),
+		inbound.sender.ToRaw(),
+		inbound.sender.ToHuman(false, false),
+		inbound.sender.ToHuman(true, false),
+	)
+}
+
+func (inbound *Inbound) intoVoteMessage() *types.MsgVoteInbound {
+	const (
+		seqno      = 0  // TON does not use sequential block numbers
+		eventIndex = 0  // not applicable for TON
+		asset      = "" // empty for gas coin
+		gasLimit   = zetacore.PostVoteInboundCallOptionsGasLimit
+	)
+
+	var (
+		inboundHash = rpc.TransactionToHashString(inbound.tx.Transaction)
+		sender      = inbound.sender.ToRaw()
+		receiver    = inbound.receiver.Hex()
+	)
+
+	return types.NewMsgVoteInbound(
+		inbound.operatorAddress,
+		sender,
+		inbound.senderChain,
+		sender,
+		receiver,
+		inbound.receiverChain,
+		inbound.amount,
+		hex.EncodeToString(inbound.message),
+		inboundHash,
+		seqno,
+		gasLimit,
+		inbound.coinType,
+		asset,
+		eventIndex,
+		types.ProtocolContractVersion_V2,
+		false, // unused
+		types.InboundStatus_SUCCESS,
+		types.ConfirmationMode_SAFE,
+		types.WithCrossChainCall(inbound.isContractCall),
+	)
 }
