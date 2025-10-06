@@ -94,7 +94,6 @@ type ZetacoreClientRepo interface {
 }
 
 // ZetacoreClient is the client interface that interacts with zetacore.
-// It aggregates all ZetacoreClient functions.
 //
 // TODO: this should be moved elsewhere, since it is not used by ZetaRepo.
 // See: https://github.com/zeta-chain/node/issues/4300

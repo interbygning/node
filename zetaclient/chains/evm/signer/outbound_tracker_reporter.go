@@ -84,7 +84,13 @@ func (signer *Signer) reportToOutboundTracker(
 			}
 
 			// report outbound hash to tracker
-			_, _ = zetaRepo.PostOutboundTracker(ctx, logger, nonce, outboundHash)
+			zhash, err := zetaRepo.PostOutboundTracker(ctx, logger, nonce, outboundHash)
+			if zhash == "" && err == nil {
+				// exit goroutine only when the tracker contains the hash (reported by either this
+				// or other signers)
+				logger.Info().Msg("outbound now exists in tracker")
+				return nil
+			}
 		}
 	}, bg.WithName("TrackerReporterEVM"), bg.WithLogger(logger))
 }
