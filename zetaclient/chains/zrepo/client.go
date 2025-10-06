@@ -94,7 +94,10 @@ type ZetacoreClientRepo interface {
 }
 
 // ZetacoreClient is the client interface that interacts with zetacore.
-// TODO: this should be moved elsewhere.
+// It aggregates all ZetacoreClient functions.
+//
+// TODO: this should be moved elsewhere, since it is not used by ZetaRepo.
+// See: https://github.com/zeta-chain/node/issues/4300
 //
 //go:generate mockery --name ZetacoreClient --filename zetacore_client.go --case underscore --output ../../testutils/mocks
 type ZetacoreClient interface {

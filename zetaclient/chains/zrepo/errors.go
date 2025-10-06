@@ -28,7 +28,7 @@ var (
 	ErrClientVoteInbound         = errors.New("failed to post inbound vote")
 	ErrClientVoteOutbound        = errors.New("failed to post outbound vote")
 
-	ErrClientWatchNewBlocks = errors.New("failed to create new block subscriber")
+	ErrClientNewBlockSubscriber = errors.New("failed to create new block subscriber")
 )
 
 var (

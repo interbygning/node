@@ -174,12 +174,12 @@ func (repo *ZetaRepo) VoteInbound(ctx context.Context, logger zerolog.Logger,
 		// - If the CCTX exists but the ballot does not exist, we do not vote.
 		cctxExists, err := repo.cctxExists(ctx, cctxIndex)
 		if err != nil {
-			return "", err // TODO: should we ignore the error?
+			return "", err
 		}
 		if cctxExists {
 			ballotExists, err := repo.ballotExists(ctx, cctxIndex)
 			if err != nil {
-				return "", err // TODO: should we ignore the error?
+				return "", err
 			}
 
 			if !ballotExists {
@@ -259,7 +259,7 @@ func (repo *ZetaRepo) VoteOutbound(ctx context.Context, logger zerolog.Logger,
 func (repo *ZetaRepo) WatchNewBlocks(ctx context.Context) (chan cometbft.EventDataNewBlock, error) {
 	ch, err := repo.client.NewBlockSubscriber(ctx)
 	if err != nil {
-		return nil, newClientError(ErrClientWatchNewBlocks, err)
+		return nil, newClientError(ErrClientNewBlockSubscriber, err)
 	}
 	return ch, nil
 }
