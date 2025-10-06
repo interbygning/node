@@ -126,8 +126,11 @@ func (ob *Observer) VoteInboundEvents(ctx context.Context, events []*clienttypes
 	for _, event := range events {
 		msg := ob.BuildInboundVoteMsgFromEvent(event)
 		if msg != nil {
-			const retryGasLimit = zetacore.PostVoteInboundExecutionGasLimit
-			_, err := ob.ZetaRepo().VoteInbound(ctx, ob.Logger().Inbound, msg, retryGasLimit)
+			_, err := ob.ZetaRepo().VoteInbound(ctx,
+				ob.Logger().Inbound,
+				msg,
+				zetacore.PostVoteInboundExecutionGasLimit,
+			)
 			if err != nil {
 				return err
 			}

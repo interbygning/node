@@ -97,6 +97,9 @@ func (ob *Observer) CheckReceiptForBtcTxHash(ctx context.Context, txHash string,
 		return msg.Digest(), nil
 	}
 
-	const retryGasLimit = zetacore.PostVoteInboundExecutionGasLimit
-	return ob.ZetaRepo().VoteInbound(ctx, ob.logger.Inbound, msg, retryGasLimit)
+	return ob.ZetaRepo().VoteInbound(ctx,
+		ob.logger.Inbound,
+		msg,
+		zetacore.PostVoteInboundExecutionGasLimit,
+	)
 }

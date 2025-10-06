@@ -66,8 +66,11 @@ func (ob *Observer) ProcessInboundTrackerV2(
 				return fmt.Errorf("event from inbound tracker %s is not processable", tx.Hash)
 			}
 			msg := ob.newDepositInboundVote(eventDeposit)
-			const retryGasLimit = zetacore.PostVoteInboundExecutionGasLimit
-			_, err = ob.ZetaRepo().VoteInbound(ctx, ob.Logger().Inbound, &msg, retryGasLimit)
+			_, err = ob.ZetaRepo().VoteInbound(ctx,
+				ob.Logger().Inbound,
+				&msg,
+				zetacore.PostVoteInboundExecutionGasLimit,
+			)
 			if err != nil || !allowMultipleCalls {
 				return err
 			}
@@ -88,8 +91,11 @@ func (ob *Observer) ProcessInboundTrackerV2(
 				return fmt.Errorf("event from inbound tracker %s is not processable", tx.Hash)
 			}
 			msg := ob.newDepositAndCallInboundVote(eventDepositAndCall)
-			const retryGasLimit = zetacore.PostVoteInboundExecutionGasLimit
-			_, err = ob.ZetaRepo().VoteInbound(ctx, ob.Logger().Inbound, &msg, retryGasLimit)
+			_, err = ob.ZetaRepo().VoteInbound(ctx,
+				ob.Logger().Inbound,
+				&msg,
+				zetacore.PostVoteInboundExecutionGasLimit,
+			)
 			if err != nil || !allowMultipleCalls {
 				return err
 			}
@@ -110,8 +116,11 @@ func (ob *Observer) ProcessInboundTrackerV2(
 				return fmt.Errorf("event from inbound tracker %s is not processable", tx.Hash)
 			}
 			msg := ob.newCallInboundVote(eventCall)
-			const retryGasLimit = zetacore.PostVoteInboundExecutionGasLimit
-			_, err = ob.ZetaRepo().VoteInbound(ctx, ob.Logger().Inbound, &msg, retryGasLimit)
+			_, err = ob.ZetaRepo().VoteInbound(ctx,
+				ob.Logger().Inbound,
+				&msg,
+				zetacore.PostVoteInboundExecutionGasLimit,
+			)
 			if err != nil || !allowMultipleCalls {
 				return err
 			}

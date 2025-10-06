@@ -497,8 +497,11 @@ func (ob *Observer) checkAndVoteInboundTokenZeta(
 		return "", nil
 	}
 	if vote {
-		const retryGasLimit = zetacore.PostVoteInboundMessagePassingExecutionGasLimit
-		return ob.ZetaRepo().VoteInbound(ctx, ob.Logger().Inbound, msg, retryGasLimit)
+		return ob.ZetaRepo().VoteInbound(ctx,
+			ob.Logger().Inbound,
+			msg,
+			zetacore.PostVoteInboundMessagePassingExecutionGasLimit,
+		)
 	}
 
 	return msg.Digest(), nil
@@ -554,8 +557,11 @@ func (ob *Observer) checkAndVoteInboundTokenERC20(
 		return "", nil
 	}
 	if vote {
-		const retryGasLimit = zetacore.PostVoteInboundExecutionGasLimit
-		return ob.ZetaRepo().VoteInbound(ctx, ob.Logger().Inbound, msg, retryGasLimit)
+		return ob.ZetaRepo().VoteInbound(ctx,
+			ob.Logger().Inbound,
+			msg,
+			zetacore.PostVoteInboundExecutionGasLimit,
+		)
 	}
 
 	return msg.Digest(), nil
@@ -596,8 +602,11 @@ func (ob *Observer) checkAndVoteInboundTokenGas(
 		return "", nil
 	}
 	if vote {
-		const retryGasLimit = zetacore.PostVoteInboundExecutionGasLimit
-		return ob.ZetaRepo().VoteInbound(ctx, ob.Logger().Inbound, msg, retryGasLimit)
+		return ob.ZetaRepo().VoteInbound(ctx,
+			ob.Logger().Inbound,
+			msg,
+			zetacore.PostVoteInboundExecutionGasLimit,
+		)
 	}
 
 	return msg.Digest(), nil

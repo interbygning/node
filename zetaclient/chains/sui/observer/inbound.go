@@ -136,8 +136,8 @@ func (ob *Observer) processInboundEvent(
 		return errors.Wrap(err, "unable to construct inbound vote")
 	}
 
-	const retryGasLimit = zetacore.PostVoteInboundExecutionGasLimit
-	_, err = ob.ZetaRepo().VoteInbound(ctx, ob.Logger().Inbound, msg, retryGasLimit)
+	logger := ob.Logger().Inbound
+	_, err = ob.ZetaRepo().VoteInbound(ctx, logger, msg, zetacore.PostVoteInboundExecutionGasLimit)
 	if err != nil {
 		return err
 	}

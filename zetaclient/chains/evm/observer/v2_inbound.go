@@ -104,8 +104,11 @@ func (ob *Observer) observeGatewayDeposit(
 			}
 		}
 
-		const retryGasLimit = zetacore.PostVoteInboundExecutionGasLimit
-		_, err = ob.ZetaRepo().VoteInbound(ctx, ob.Logger().Inbound, &msg, retryGasLimit)
+		_, err = ob.ZetaRepo().VoteInbound(ctx,
+			ob.Logger().Inbound,
+			&msg,
+			zetacore.PostVoteInboundExecutionGasLimit,
+		)
 		if err != nil {
 			// decrement the last scanned block so we have to re-scan from this block next time
 			return lastScanned - 1, err
@@ -248,8 +251,11 @@ func (ob *Observer) observeGatewayCall(
 			Str("message", hex.EncodeToString(event.Payload)).
 			Msg("inbound detected (Call)")
 
-		const retryGasLimit = zetacore.PostVoteInboundExecutionGasLimit
-		_, err = ob.ZetaRepo().VoteInbound(ctx, ob.Logger().Inbound, &msg, retryGasLimit)
+		_, err = ob.ZetaRepo().VoteInbound(ctx,
+			ob.Logger().Inbound,
+			&msg,
+			zetacore.PostVoteInboundExecutionGasLimit,
+		)
 		if err != nil {
 			return lastScanned - 1, err
 		}
@@ -381,8 +387,11 @@ func (ob *Observer) observeGatewayDepositAndCall(
 			Str("message", hex.EncodeToString(event.Payload)).
 			Msg("inbound detected (DepositAndCall)")
 
-		const retryGasLimit = zetacore.PostVoteInboundExecutionGasLimit
-		_, err = ob.ZetaRepo().VoteInbound(ctx, ob.Logger().Inbound, &msg, retryGasLimit)
+		_, err = ob.ZetaRepo().VoteInbound(ctx,
+			ob.Logger().Inbound,
+			&msg,
+			zetacore.PostVoteInboundExecutionGasLimit,
+		)
 		if err != nil {
 			// decrement the last scanned block so we have to re-scan from this block next time
 			return lastScanned - 1, err

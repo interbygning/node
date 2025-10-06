@@ -123,8 +123,11 @@ func (ob *Observer) observeInboundInBlockRange(ctx context.Context, startBlock, 
 					}
 				}
 
-				const retryGasLimit = zetacore.PostVoteInboundExecutionGasLimit
-				_, err = ob.ZetaRepo().VoteInbound(ctx, ob.logger.Inbound, msg, retryGasLimit)
+				_, err = ob.ZetaRepo().VoteInbound(ctx,
+					ob.logger.Inbound,
+					msg,
+					zetacore.PostVoteInboundExecutionGasLimit,
+				)
 				if err != nil {
 					// we have to re-scan this block next time
 					return blockNumber - 1, errors.Wrapf(err, " (tx %s)", event.TxHash)

@@ -280,9 +280,9 @@ func (ob *Observer) voteInbound(ctx context.Context, tx *toncontracts.Transactio
 	senderChain := ob.Chain().ChainId
 	zetaChain := ob.ZetaRepo().ZetaChain().ChainId
 
+	logger = ob.Logger().Inbound
 	msg := inbound.intoVoteMessage(operatorAddress, senderChain, zetaChain)
-	const retryGasLimit = zetacore.PostVoteInboundExecutionGasLimit
-	_, err = ob.ZetaRepo().VoteInbound(ctx, ob.Logger().Inbound, msg, retryGasLimit)
+	_, err = ob.ZetaRepo().VoteInbound(ctx, logger, msg, zetacore.PostVoteInboundExecutionGasLimit)
 	if err != nil {
 		return err
 	}
