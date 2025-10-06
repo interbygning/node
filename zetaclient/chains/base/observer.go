@@ -39,6 +39,7 @@ type Observer struct {
 	// chainParams contains the dynamic chain parameters of the observed chain
 	chainParams observertypes.ChainParams
 
+	// zetaRepo is the repository that interacts with zetacore
 	zetaRepo *zrepo.ZetaRepo
 
 	// tssSigner is the TSS signer

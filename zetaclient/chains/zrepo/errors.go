@@ -35,8 +35,8 @@ var (
 	ErrGetKeysAddress = errors.New("failed to get address for the observer's keys")
 )
 
-// newClientError joins the ErrClient error with an outter error (ErrClient...) and the actual
+// newClientError joins the ErrClient error with an outer error (ErrClient...) and the actual
 // inner client error.
-func newClientError(outter, inner error) error {
-	return fmt.Errorf("%w (%w): %w", ErrClient, outter, inner)
+func newClientError(outer, inner error) error {
+	return fmt.Errorf("%w (%w): %w", ErrClient, outer, inner)
 }

@@ -50,8 +50,8 @@ func (repo *ZetaRepo) ZetaChain() chains.Chain {
 func (repo *ZetaRepo) GetCCTX(ctx context.Context, nonce uint64) (*types.CrossChainTx, error) {
 	cctx, err := repo.client.GetCctxByNonce(ctx, repo.connectedChain.ChainId, nonce)
 	if err != nil {
-		outterErr := fmt.Errorf("%w %d", ErrClientGetCCTX, nonce)
-		return nil, newClientError(outterErr, err)
+		outerErr := fmt.Errorf("%w %d", ErrClientGetCCTX, nonce)
+		return nil, newClientError(outerErr, err)
 	}
 	return cctx, nil
 }
@@ -93,8 +93,8 @@ func (repo *ZetaRepo) GetBTCTSSAddress(ctx context.Context) (string, error) {
 	address, err := repo.client.GetBTCTSSAddress(ctx, repo.connectedChain.ChainId)
 	if err != nil {
 		chainID := repo.connectedChain.ChainId
-		outterErr := fmt.Errorf("%w for chain %d", ErrClientGetBTCTSSAddress, chainID)
-		return "", newClientError(outterErr, err)
+		outerErr := fmt.Errorf("%w for chain %d", ErrClientGetBTCTSSAddress, chainID)
+		return "", newClientError(outerErr, err)
 	}
 	return address, nil
 }
@@ -285,8 +285,8 @@ func (repo *ZetaRepo) GetForeignCoinsFromAsset(ctx context.Context,
 	address := ethcommon.HexToAddress(asset)
 	coins, err := repo.client.GetForeignCoinsFromAsset(ctx, chainID, address)
 	if err != nil {
-		outterErr := fmt.Errorf("%w %s", ErrClientGetForeignCoinsForAsset, asset)
-		return nil, newClientError(outterErr, err)
+		outerErr := fmt.Errorf("%w %s", ErrClientGetForeignCoinsForAsset, asset)
+		return nil, newClientError(outerErr, err)
 	}
 	return &coins, nil
 }
@@ -319,13 +319,13 @@ func exists[T any](ctx context.Context,
 	hashOrID string, // hash of a CCTX or the ID of a ballot
 	f func(context.Context, string) (*T, error), // client function
 	code grpccodes.Code, // code that gets returned by the client if the entity does not exist
-	outterErr error, // error that will be returned if the client fails
+	outerErr error, // error that will be returned if the client fails
 ) (bool, error) {
 	res, err := f(ctx, hashOrID)
 	if err != nil {
 		err = checkCode(err, code)
 		if err != nil {
-			return false, newClientError(outterErr, err)
+			return false, newClientError(outerErr, err)
 		} else {
 			return false, nil
 		}
